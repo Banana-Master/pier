@@ -1271,7 +1271,8 @@ async function reconnect(s: Sess) {
   }
   s.reconnecting = false;
   setState(s, "lost");
-  showBanner(s, `재연결에 실패했어요: ${lastErr}`, [["다시 시도", () => void reconnect(s)], ["탭 닫기", () => void closeSession(s)]]);
+  const hint = /lookup address|nodename nor servname|Could not resolve/i.test(String(lastErr)) ? "서버 주소를 찾지 못했어요. 인터넷 연결이나 VPN을 확인해 주세요." : String(lastErr);
+  showBanner(s, `재연결에 실패했어요: ${hint}`, [["다시 시도", () => void reconnect(s)], ["탭 닫기", () => void closeSession(s)]]);
 }
 
 // ───────────── 로컬 터미널 ─────────────
