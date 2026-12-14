@@ -745,7 +745,7 @@ pub fn default_download_dir() -> String {
         .unwrap_or_else(|| "~/Downloads".into())
 }
 
-// ───────────────────────── 시스템 상태 (CPU/RAM/디스크/네트워크/온도) ─────────────────────────
+// ───────────────────────── 시스템 상태 (CPU/RAM/GPU/디스크/네트워크/온도) ─────────────────────────
 
 // 원격 셸 종류와 무관하게 동작하도록 `sh -s` 의 stdin 으로 흘려보낸다. (리눅스 /proc 기반)
 const STATS_SCRIPT: &str = r#"
@@ -755,7 +755,12 @@ echo "LOAD $(cut -d' ' -f1-3 /proc/loadavg)"
 echo "UP $(cut -d' ' -f1 /proc/uptime)"
 echo "DISK $(df -Pk / | awk 'NR==2{print $2,$3,$5}')"
 echo "NET $(sed 's/:/ /' /proc/net/dev | awk 'NR>2 && $1!="lo"{rx+=$2;tx+=$10}END{print rx+0,tx+0}')"
-echo "TEMP $(cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -n1)"
+echo "TEMP $({ cat /sys/class/thermal/thermal_zone*/temp; for h in /sys/class/hwmon/hwmon*; do case "$(cat $h/name)" in k10temp|zenpower|coretemp|cpu_thermal) cat $h/temp*_input;; esac; done; } 2>/dev/null | sort -n | tail -n1)"
+for d in /sys/class/drm/card[0-9]/device; do
+  b=$(cat $d/gpu_busy_percent 2>/dev/null) || continue
+  g() { v=$(cat "$@" 2>/dev/null | head -n1); echo "${v:--}"; }
+  echo "GPU $b $(g $d/hwmon/hwmon*/temp1_input) $(g $d/hwmon/hwmon*/power1_average $d/hwmon/hwmon*/power1_input) $(g $d/mem_info_vram_used) $(g $d/mem_info_vram_total) $(g $d/mem_info_gtt_used)"
+done
 echo "CORES $(nproc 2>/dev/null)"
 lsblk -dnbP -o NAME,SIZE,TYPE,ROTA,TRAN,MODEL 2>/dev/null | grep 'TYPE="disk"' | sed 's/^/PD /'
 df -PkT 2>/dev/null | awk 'NR>1 && $1 ~ /^\// && $2!~/^(tmpfs|devtmpfs|squashfs|overlay|efivarfs)$/ {print "MNT",$1,$2,$3,$4,$6,$7}'
