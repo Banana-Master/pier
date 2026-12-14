@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createAlertEngine, getAlertCfg } from "./alerts";
-import { parseMountLine, diskKind } from "./sysparse";
+import { parseMountLine, parseGpu, diskKind } from "./sysparse";
+import { STAT_ITEMS, STATBAR_EVENT, getHidden } from "./statbar";
 
 const INTERVAL = 2000; // 조회 간격(ms)
 const HIST = 90; // 보관 샘플 수 (2초 × 90 = 3분)
@@ -23,7 +24,7 @@ interface Graph { title: string; lines: Line[]; max: number | "auto"; fmt: (n: n
 /** 상태바를 `bar` 안에 그리고 주기적으로 갱신한다. 반환값을 호출하면 정지. */
 export function startMonitor(sid: string, bar: HTMLElement, onAlert?: (title: string, body: string) => void): () => void {
   const engine = onAlert ? createAlertEngine(getAlertCfg, onAlert, INTERVAL) : null;
-  const hist = { cpu: [] as number[], mem: [] as number[], rx: [] as number[], tx: [] as number[], temp: [] as number[], load: [] as number[] };
+  const hist = { cpu: [] as number[], mem: [] as number[], rx: [] as number[], tx: [] as number[], temp: [] as number[], load: [] as number[], gpu: [] as number[], gputemp: [] as number[], power: [] as number[] };
   const push = (a: number[], v: number) => { a.push(v); if (a.length > HIST) a.shift(); };
 
   let prev: { total: number; idle: number; rx: number; tx: number; t: number } | null = null;
@@ -95,14 +96,10 @@ export function startMonitor(sid: string, bar: HTMLElement, onAlert?: (title: st
   const hideTip = () => { hover = null; tip.classList.remove("show"); };
 
   // 항목 생성 (처음 한 번)
-  const defs: [string, string, boolean][] = [
-    ["cpu", "CPU", true], ["mem", "RAM", true], ["disk", "디스크 /", true],
-    ["net", "네트워크", false], ["load", "Load", false], ["temp", "온도", false], ["up", "가동", false],
-  ];
   const els: Record<string, { root: HTMLElement; v: HTMLElement; fill: HTMLElement | null }> = {};
   const build = () => {
     bar.innerHTML = "";
-    for (const [k, label, hasBar] of defs) {
+    for (const { key: k, label, bar: hasBar } of STAT_ITEMS) {
       const root = document.createElement("span");
       root.className = "st";
       root.innerHTML = `<b>${label}</b>${hasBar ? `<i class="mini"><u></u></i>` : ""}<span class="v">–</span>`;
@@ -112,7 +109,14 @@ export function startMonitor(sid: string, bar: HTMLElement, onAlert?: (title: st
       els[k] = { root, v: root.querySelector(".v") as HTMLElement, fill: root.querySelector("u") };
     }
     built = true;
+    applyHidden();
   };
+  // 설정에서 끈 항목 숨기기 (수집과 알림은 그대로 동작)
+  const applyHidden = () => {
+    const hidden = getHidden();
+    for (const [k, e] of Object.entries(els)) e.root.classList.toggle("off", hidden.has(k));
+  };
+  window.addEventListener(STATBAR_EVENT, applyHidden);
   const set = (k: string, text: string, pct?: number) => {
     const e = els[k]; if (!e) return;
     e.v.textContent = text;
@@ -121,13 +125,13 @@ export function startMonitor(sid: string, bar: HTMLElement, onAlert?: (title: st
 
   const parse = (raw: string) => {
     const m: Record<string, string> = {};
-    const pd: string[] = [], mnt: string[] = [];
+    const pd: string[] = [], mnt: string[] = [], gpu: string[] = [];
     for (const line of raw.split("\n")) {
       const i = line.indexOf(" "); if (i <= 0) continue;
       const k = line.slice(0, i), v = line.slice(i + 1).trim();
-      if (k === "PD") pd.push(v); else if (k === "MNT") mnt.push(v); else m[k] = v;
+      if (k === "PD") pd.push(v); else if (k === "MNT") mnt.push(v); else if (k === "GPU") gpu.push(v); else m[k] = v;
     }
-    return { m, pd, mnt };
+    return { m, pd, mnt, gpu };
   };
   const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
@@ -135,7 +139,7 @@ export function startMonitor(sid: string, bar: HTMLElement, onAlert?: (title: st
     if (busy || stopped) return;
     busy = true;
     try {
-      const { m, pd, mnt } = parse(await invoke<string>("sys_stats", { sessionId: sid }));
+      const { m, pd, mnt, gpu } = parse(await invoke<string>("sys_stats", { sessionId: sid }));
       let memPct: number | null = null, diskPct: number | null = null;
       if (!m.STAT) throw new Error("no /proc");
       fails = 0;
@@ -169,6 +173,28 @@ export function startMonitor(sid: string, bar: HTMLElement, onAlert?: (title: st
         set("mem", `${fmtKB(used)} / ${fmtKB(mem.MemTotal)}`, pct);
         const swap = mem.SwapTotal ? `스왑 ${fmtKB(mem.SwapTotal - (mem.SwapFree ?? 0))} / ${fmtKB(mem.SwapTotal)}` : "스왑 없음";
         graphs.mem = { title: "메모리 사용률", lines: [{ data: hist.mem, color: "#4f8cff", name: "RAM" }], max: 100, fmt: (n) => n.toFixed(0) + "%", footer: swap };
+      }
+
+      // GPU (정보를 주지 않는 서버에서는 항목을 숨긴다)
+      const g = parseGpu(gpu);
+      els.gpu.root.classList.toggle("na", !g);
+      els.gputemp.root.classList.toggle("na", g?.temp == null);
+      els.power.root.classList.toggle("na", g?.watt == null);
+      if (g) {
+        push(hist.gpu, g.busy);
+        set("gpu", `${g.busy}%`, g.busy);
+        const gmem = g.vramTotal ? `전용 메모리 ${fmtBytes(g.vramUsed)} / ${fmtBytes(g.vramTotal)} · 공유 메모리 ${fmtBytes(g.shared)}` : "";
+        graphs.gpu = { title: "GPU 사용률", lines: [{ data: hist.gpu, color: "#2dd4bf", name: "GPU" }], max: 100, fmt: (n) => n.toFixed(0) + "%", footer: gmem };
+        if (g.temp !== null) {
+          push(hist.gputemp, g.temp);
+          set("gputemp", `${g.temp.toFixed(0)}°C`);
+          graphs.gputemp = { title: "GPU 온도", lines: [{ data: hist.gputemp, color: "#ff8a4c", name: "GPU 온도" }], max: "auto", fmt: (n) => n.toFixed(0) + "°C" };
+        }
+        if (g.watt !== null) {
+          push(hist.power, g.watt);
+          set("power", `${g.watt.toFixed(0)} W`);
+          graphs.power = { title: "소비 전력", lines: [{ data: hist.power, color: "#f0b429", name: "전력" }], max: "auto", fmt: (n) => n.toFixed(0) + " W", footer: "내장그래픽이면 CPU와 GPU를 합친 값이에요" };
+        }
       }
 
       // 디스크: 물리 디스크 목록 + 마운트별 사용량
@@ -216,5 +242,5 @@ export function startMonitor(sid: string, bar: HTMLElement, onAlert?: (title: st
   bar.innerHTML = `<span class="st-msg">시스템 정보 불러오는 중…</span>`;
   void tick();
   const timer = setInterval(tick, INTERVAL);
-  return () => { stopped = true; clearInterval(timer); tip.remove(); };
+  return () => { stopped = true; clearInterval(timer); window.removeEventListener(STATBAR_EVENT, applyHidden); tip.remove(); };
 }

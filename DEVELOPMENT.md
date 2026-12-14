@@ -30,6 +30,7 @@ src/                 프론트엔드 (TypeScript)
   monitor.ts         하단 상태바와 그래프
   alerts.ts          서버 상태 알림 규칙
   sysparse.ts        서버가 돌려준 시스템 정보 해석
+  statbar.ts         상태바 항목 목록과 보이기/숨기기 설정
 src-tauri/src/
   ssh.rs             SSH/SFTP, 터미널, 키체인, 터널, 로그 등 백엔드 (russh)
 assets/icon.svg      아이콘 원본

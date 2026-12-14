@@ -9,6 +9,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { getAlertCfg, setAlertCfg, DEFAULT_ALERTS } from "./alerts";
 import { TermGroup, routeData, routeExit, type TP } from "./terminal";
 import { startMonitor } from "./monitor";
+import { STAT_ITEMS, getHidden, setHidden } from "./statbar";
 import { createEditor, type Ed } from "./editor";
 
 // ───────────── 타입 ─────────────
@@ -468,7 +469,7 @@ async function openSession(title: string, args: Record<string, unknown>, opts: {
     <div class="gutter"></div>
     <div class="termwrap">${SPLIT_BUTTONS}</div>
     </div>
-    <div class="statusbar"><div class="stitems"></div><button class="alertbtn" title="서버 상태 알림 설정">🔔</button><button class="logbtn" title="로그 실시간 보기">📜 로그</button><button class="dkbtn" title="Docker 컨테이너 관리">🐳 Docker</button><button class="tunbtn" title="SSH 터널 (서버 안쪽 포트를 내 맥에서 열기)">🔌 터널</button><button class="procbtn" title="실행 중인 프로세스 보기/종료">📋 프로세스</button></div>`;
+    <div class="statusbar"><div class="stitems"></div><button class="statbtn" title="상태바에 보여 줄 항목 고르기">⚙️</button><button class="alertbtn" title="서버 상태 알림 설정">🔔</button><button class="logbtn" title="로그 실시간 보기">📜 로그</button><button class="dkbtn" title="Docker 컨테이너 관리">🐳 Docker</button><button class="tunbtn" title="SSH 터널 (서버 안쪽 포트를 내 맥에서 열기)">🔌 터널</button><button class="procbtn" title="실행 중인 프로세스 보기/종료">📋 프로세스</button></div>`;
   $("#stage").appendChild(el);
 
   const group = new TermGroup($(".termwrap", el), {
@@ -514,6 +515,7 @@ async function openSession(title: string, args: Record<string, unknown>, opts: {
   $(".tunbtn", el).onclick = () => openTunnels(s);
   $(".logbtn", el).onclick = () => void openLogPicker(s);
   $(".alertbtn", el).onclick = () => openAlertSettings();
+  $(".statbtn", el).onclick = () => openStatbarSettings();
   $(".dkbtn", el).onclick = () => openDocker(s);
   for (const t of loadTunnels(s)) if (t.auto) void startTunnel(s, t).catch((e) => toast(`터널 “${t.name}” 시작 실패: ${errMsg(e)}`, true));
   group.focus();
@@ -878,6 +880,20 @@ async function alertFired(s: Sess, title: string, body: string) {
   s.el.querySelector(".alertbtn")?.classList.add("ring");
   setTimeout(() => s.el.querySelector(".alertbtn")?.classList.remove("ring"), 15000);
   await osNotify(`${s.title} · ${title}`, body);
+}
+
+function openStatbarSettings() {
+  const hidden = getHidden();
+  const m = modal(`
+    <h3>⚙️ 상태바 항목</h3>
+    <div style="color:var(--dim);line-height:1.5;margin-bottom:12px">아래쪽에 보여 줄 항목을 고르세요. 바로 반영되고 모든 서버에 똑같이 적용돼요. 서버가 알려 주지 않는 항목은 켜도 나오지 않아요.</div>
+    <div class="stat-opts">${STAT_ITEMS.map((i) => `<label class="check"><input type="checkbox" data-k="${i.key}" ${hidden.has(i.key) ? "" : "checked"}/> <b>${i.label}</b> <span>${i.desc}</span></label>`).join("")}</div>
+    <div class="btns"><button id="all">모두 켜기</button><button id="x" class="primary">닫기</button></div>`);
+  const boxes = [...m.box.querySelectorAll<HTMLInputElement>("[data-k]")];
+  const save = () => setHidden(new Set(boxes.filter((b) => !b.checked).map((b) => b.dataset.k!)));
+  boxes.forEach((b) => (b.onchange = save));
+  $("#all", m.box).onclick = () => { boxes.forEach((b) => (b.checked = true)); save(); };
+  $("#x", m.box).onclick = m.close;
 }
 
 function openAlertSettings() {
