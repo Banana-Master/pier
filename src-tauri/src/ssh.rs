@@ -1289,10 +1289,15 @@ pub async fn docker_list(state: State<'_, AppState>, session_id: String) -> R<St
     let s = state.session(&session_id).await?;
     let script = r#"command -v docker >/dev/null 2>&1 || { echo '##NODOCKER'; exit 0; }
 docker ps -a --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}' 2>&1
-echo '##STATS'
-docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' 2>&1
 "#;
     run_sh(&s, script, 25).await
+}
+
+/// CPU·메모리는 재는 데 1~2초 걸려서 목록과 따로 가져온다
+#[tauri::command]
+pub async fn docker_stats(state: State<'_, AppState>, session_id: String) -> R<String> {
+    let s = state.session(&session_id).await?;
+    run_sh(&s, "docker stats --no-stream --format '{{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}' 2>/dev/null\n", 25).await
 }
 
 #[tauri::command]

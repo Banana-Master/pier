@@ -331,6 +331,12 @@ code { background: var(--bg3); padding: 0 5px; border-radius: 4px; font-family: 
 .dstate.mid { background: rgba(240,180,41,.18); color: #f0b429; }
 .dstate.down { background: var(--bg3); color: var(--dim); }
 
+.dnote td { padding: 22px 12px; text-align: center; color: var(--dim); }
+.dnote .spin { margin-right: 8px; }
+.dfail { white-space: pre-wrap; color: #ff6b78; margin-bottom: 10px; }
+.spin { display: inline-block; width: 11px; height: 11px; vertical-align: -1px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
 /* 알림 */
 .alertbtn, .statbtn { padding: 1px 8px; font-size: 12px; flex: none; margin-right: 6px; }
 .stat-opts { display: grid; gap: 8px; margin-bottom: 14px; }
