@@ -84,6 +84,7 @@ pub fn run() {
             ssh::log_start,
             ssh::log_stop,
             ssh::docker_list,
+            ssh::docker_stats,
             ssh::docker_action,
             ssh::ext_apps,
             ssh::ext_open,

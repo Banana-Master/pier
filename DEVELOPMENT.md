@@ -14,6 +14,12 @@ npm run tauri build    # 배포용 .app / .dmg 빌드 (src-tauri/target/release/
 npm test               # 테스트 (아래 참고)
 ```
 
+빌드하면 `bundle/macos/` 에 `Pier.app` 이 하나 더 생겨서 맥에 Pier 가 두 개로 보여요. 확인이나 배포가 끝나면 꼭 지워서 `/Applications/Pier.app`(배포 버전) 하나만 남겨요.
+
+```bash
+rm -rf src-tauri/target/release/bundle src-tauri/target/debug/bundle
+```
+
 ## 테스트
 
 - `tests/` : 서버 상태 알림 규칙, 시스템 정보 해석 같은 프론트 로직 단위 테스트 (`node --test`)

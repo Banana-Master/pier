@@ -1082,7 +1082,7 @@ async function openLogPicker(s: Sess) {
 }
 
 // ───────────── Docker 패널 ─────────────
-interface DCont { id: string; name: string; image: string; state: string; status: string; ports: string; cpu: string; mem: string }
+interface DCont { id: string; name: string; image: string; state: string; status: string; ports: string }
 
 function openDocker(s: Sess) {
   const m = modal(`
@@ -1097,17 +1097,33 @@ function openDocker(s: Sess) {
     <div class="btns"><button id="x">닫기</button></div>`);
   m.box.classList.add("wide");
   const q = $<HTMLInputElement>("#dq", m.box), auto = $<HTMLInputElement>("#da", m.box), tbody = $("tbody", m.box), derr = $("#derr", m.box);
-  let list: DCont[] = [], busy = false;
+  let list: DCont[] = [], busy = false, statsBusy = false, loaded = false;
+  const stats = new Map<string, { cpu: string; mem: string }>();
+
+  // 표 안에 목록 대신 보여 줄 안내 한 줄
+  const note = (html: string) => { tbody.innerHTML = `<tr class="dnote"><td colspan="7">${html}</td></tr>`; };
+  const fail = (msg: string, retry = true) => {
+    list = []; loaded = false;
+    derr.textContent = "";
+    $("#dc", m.box).textContent = "";
+    note(`<div class="dfail">${esc(msg)}</div>${retry ? `<button id="dretry">다시 시도</button>` : ""}`);
+    if (retry) $("#dretry", tbody).onclick = () => { loading(); void refresh(); };
+  };
+  const loading = () => note(`<span class="spin"></span>컨테이너를 불러오는 중…`);
 
   const render = () => {
+    if (!loaded) return; // 불러오는 중이거나 실패 안내가 떠 있을 때
     const f = q.value.trim().toLowerCase();
     const rows = f ? list.filter((c) => `${c.name} ${c.image}`.toLowerCase().includes(f)) : list;
     $("#dc", m.box).textContent = `컨테이너 ${rows.length}개`;
+    if (!rows.length) { note(list.length ? "일치하는 컨테이너가 없어요." : "컨테이너가 없어요."); return; }
     tbody.innerHTML = "";
     for (const c of rows) {
       const run = c.state === "running";
+      const st = run ? stats.get(c.name) : undefined;
+      const wait = run && !st && statsBusy ? `<span class="spin" title="측정 중"></span>` : "";
       const tr = document.createElement("tr");
-      tr.innerHTML = `<td><b>${esc(c.name)}</b></td><td class="cmd" title="${esc(c.image)}">${esc(c.image)}</td><td><span class="dstate ${run ? "up" : c.state === "restarting" ? "mid" : "down"}">${esc(c.state)}</span> <span style="color:var(--dim);font-size:11px">${esc(c.status)}</span></td><td>${esc(c.cpu)}</td><td>${esc(c.mem)}</td><td class="cmd" title="${esc(c.ports)}">${esc(c.ports)}</td>
+      tr.innerHTML = `<td><b>${esc(c.name)}</b></td><td class="cmd" title="${esc(c.image)}">${esc(c.image)}</td><td><span class="dstate ${run ? "up" : c.state === "restarting" ? "mid" : "down"}">${esc(c.state)}</span> <span style="color:var(--dim);font-size:11px">${esc(c.status)}</span></td><td>${st ? esc(st.cpu) : wait}</td><td>${st ? esc(st.mem) : wait}</td><td class="cmd" title="${esc(c.ports)}">${esc(c.ports)}</td>
         <td class="pact">${run
           ? `<button data-a="logs">로그</button><button data-a="shell">셸</button><button data-a="restart">재시작</button><button data-a="stop" class="danger">중지</button>`
           : `<button data-a="logs">로그</button><button data-a="start">시작</button>`}</td>`;
@@ -1116,27 +1132,40 @@ function openDocker(s: Sess) {
     }
   };
 
+  const refreshStats = async () => {
+    if (statsBusy || !m.ov.isConnected) return;
+    statsBusy = true; render();
+    try {
+      const raw = await invoke<string>("docker_stats", { sessionId: s.sid });
+      stats.clear();
+      for (const l of raw.split("\n")) { const [n, cpu, mem] = l.trim().split("\t"); if (n && mem) stats.set(n, { cpu, mem: mem.split("/")[0].trim() }); }
+    } catch { /* 사용량을 못 재도 목록은 그대로 쓸 수 있다 */ }
+    finally { statsBusy = false; render(); }
+  };
+
   const refresh = async () => {
     if (busy || !m.ov.isConnected) return;
     busy = true;
     try {
       const raw = await invoke<string>("docker_list", { sessionId: s.sid });
-      if (raw.includes("##NODOCKER")) { derr.textContent = "이 서버에는 docker 가 설치돼 있지 않아요."; list = []; render(); return; }
-      const [psPart, statPart = ""] = raw.split("##STATS");
-      const stats = new Map<string, { cpu: string; mem: string }>();
-      for (const l of statPart.split("\n")) { const [n, cpu, mem] = l.trim().split("\t"); if (n && mem) stats.set(n, { cpu, mem: mem.split("/")[0].trim() }); }
+      if (raw.includes("##NODOCKER")) { fail("이 서버에는 docker 가 설치돼 있지 않아요.", false); return; }
       const rows: DCont[] = [];
       let bad = "";
-      for (const l of psPart.split("\n")) {
+      for (const l of raw.split("\n")) {
         if (!l.trim()) continue;
         const p = l.split("\t");
-        if (p.length >= 5) rows.push({ id: p[0], name: p[1], image: p[2], state: p[3], status: p[4], ports: p[5] ?? "", cpu: stats.get(p[1])?.cpu ?? "", mem: stats.get(p[1])?.mem ?? "" });
+        if (p.length >= 5) rows.push({ id: p[0], name: p[1], image: p[2], state: p[3], status: p[4], ports: p[5] ?? "" });
         else bad += l + "\n";
       }
-      derr.textContent = rows.length || !bad ? "" : `docker 를 실행할 수 없어요 (권한이 필요할 수 있어요 — 사용자를 docker 그룹에 추가해야 해요):\n${bad.trim()}`;
-      list = rows; render();
-    } catch (e) { derr.textContent = errMsg(e); }
-    finally { busy = false; }
+      if (!rows.length && bad) { fail(`docker 를 실행할 수 없어요 (권한이 필요할 수 있어요 — 사용자를 docker 그룹에 추가해야 해요):\n${bad.trim()}`); return; }
+      derr.textContent = "";
+      list = rows; loaded = true; render();
+      if (rows.some((c) => c.state === "running")) void refreshStats();
+    } catch (e) {
+      // 이미 보여 준 목록이 있으면 지우지 않고 아래에 오류만 알린다
+      if (loaded) derr.textContent = `새로고침하지 못했어요: ${errMsg(e)}`;
+      else fail(`컨테이너를 불러오지 못했어요: ${errMsg(e)}`);
+    } finally { busy = false; }
   };
 
   const act = async (c: DCont, a: string) => {
@@ -1158,6 +1187,7 @@ function openDocker(s: Sess) {
   $("#x", m.box).onclick = m.close;
   const timer = setInterval(() => { if (!m.ov.isConnected) clearInterval(timer); else if (auto.checked) void refresh(); }, 5000);
   q.focus();
+  loading();
   void refresh();
 }
 
